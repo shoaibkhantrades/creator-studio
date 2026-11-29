@@ -76,7 +76,7 @@ main() {
     ok "Found your existing backup repo"
   else
     gh repo create "$FULL" --private --description "Private backup of my Creator Studio data" >/dev/null \
-      || fail "Could not create $FULL on GitHub."
+      || fail "Could not create $FULL on GitHub. Check your internet connection and run ./backup.sh again."
     ok "Created private repo $FULL"
   fi
 
@@ -118,6 +118,8 @@ main() {
     if [ "$WITH_ALL" -eq 1 ] && [ -d "$SRC_BACKUPS" ]; then
       mkdir -p "$WORK_DIR/backups"
       for f in "$SRC_BACKUPS"/*.db; do [ -f "$f" ] && cp -n "$f" "$WORK_DIR/backups/" 2>/dev/null; done
+      # keep only the 10 newest copies on GitHub so the repo stays small
+      ls -1 "$WORK_DIR"/backups/*.db 2>/dev/null | sort -r | tail -n +11 | while read -r old; do rm -f "$old"; done
     fi
     git -C "$WORK_DIR" add -A
     if git -C "$WORK_DIR" diff --cached --quiet; then

@@ -96,6 +96,11 @@ if (changes > 0) {
   const target = path.join(BACKUP_DIR, 'creator-studio_' + stamp + '_before-sync.db');
   if (!fs.existsSync(target)) db.exec("VACUUM INTO '" + target.replace(/'/g, "''") + "'");
   console.log('    Safety copy of your data saved: backups/' + path.basename(target));
+  // keep the 20 newest safety copies so the backups folder does not grow forever
+  try {
+    fs.readdirSync(BACKUP_DIR).filter(f => /^creator-studio_[\d_-]+_before-sync\.db$/.test(f)).sort().reverse().slice(20)
+      .forEach(f => { try { fs.unlinkSync(path.join(BACKUP_DIR, f)); } catch (e) {} });
+  } catch (e) {}
 }
 
 // ---- apply (all or nothing) ----

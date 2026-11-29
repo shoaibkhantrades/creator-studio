@@ -9,7 +9,7 @@ Install **Git for Windows** from https://git-scm.com/download/win (keep all defa
 ## 2. Install Creator Studio
 
 1. Make or choose a folder where you want the app (for example `D:\Apps\CreatorStudio`). An empty folder is best.
-2. Open that folder in Windows Explorer, right-click empty space, choose **Open Git Bash here**.
+2. Open that folder in Windows Explorer, right-click empty space, choose **Open Git Bash here**. (Windows 11: right-click, then **Show more options**, then **Open Git Bash here**.)
 3. Copy this line, paste it into the window (right-click, Paste), press Enter:
 
 ```bash

@@ -116,6 +116,9 @@ main() {
   fi
 
   # 5. Launch
+  if curl -fs "http://localhost:${CS_PORT:-4787}/api/health" 2>/dev/null | grep -q creator-studio; then
+    warn "Creator Studio is already running. If it just updated, close its Git Bash window, then run start.sh again to use the new version."
+  fi
   say "All set! Opening Creator Studio now."
   WIN_DIR="$(cygpath -w "$APP_DIR" 2>/dev/null || echo "$APP_DIR")"
   echo "    Your app folder:  $WIN_DIR"
