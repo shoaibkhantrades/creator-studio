@@ -3,7 +3,7 @@
 const http = require('http');
 const fs = require('fs');
 const path = require('path');
-const { exec } = require('child_process');
+const { exec, spawn } = require('child_process');
 const crypto = require('crypto');
 
 const PORT = Number(process.env.CS_PORT) || 4787;
@@ -21,13 +21,17 @@ const URL_LOCAL = 'http://localhost:' + PORT;
 
 // ---------- Node + SQLite check ----------
 const [maj, min] = process.versions.node.split('.').map(Number);
+// OS-specific advice, so a Mac or Linux user is never told to install "Git for Windows" or use winget
+const NODE_HELP = process.platform === 'win32' ? 'Run the install line from README.md again (it updates Node.js), or get the LTS version from https://nodejs.org'
+  : process.platform === 'darwin' ? 'Run the install line from README.md again, or get the LTS version from https://nodejs.org (or run: brew install node)'
+  : 'Run the install line from README.md again, or see https://nodejs.org/en/download for Node.js LTS on your Linux';
 if (maj < 22 || (maj === 22 && min < 13)) {
-  console.error('\n  Node.js ' + process.versions.node + ' is too old. Please install Node.js LTS (22.13 or newer).\n');
+  console.error('\n  Node.js ' + process.versions.node + ' is too old. Please install Node.js LTS (22.13 or newer).\n  ' + NODE_HELP + '\n');
   process.exit(1);
 }
 let DatabaseSync;
 try { ({ DatabaseSync } = require('node:sqlite')); }
-catch (e) { console.error('\n  Built-in SQLite not available in this Node.js. Please install Node.js LTS.\n'); process.exit(1); }
+catch (e) { console.error('\n  Built-in SQLite not available in this Node.js. Please install Node.js LTS.\n  ' + NODE_HELP + '\n'); process.exit(1); }
 
 fs.mkdirSync(DATA_DIR, { recursive: true });
 fs.mkdirSync(BACKUP_DIR, { recursive: true });
@@ -352,8 +356,14 @@ const server = http.createServer(async (req, res) => {
 
 function openBrowser() {
   if (!OPEN_BROWSER) return;
-  const cmd = process.platform === 'win32' ? 'start "" "' + URL_LOCAL + '"' : (process.platform === 'darwin' ? 'open ' : 'xdg-open ') + URL_LOCAL;
-  exec(cmd, () => {});
+  if (process.platform === 'win32') { exec('start "" "' + URL_LOCAL + '"', () => {}); return; }
+  // macOS: open, Linux: xdg-open. If there is no browser (for example a server without a screen), just say where to go.
+  const manual = () => console.log('  Could not open the browser by itself. Please open this address yourself: ' + URL_LOCAL);
+  try {
+    const c = spawn(process.platform === 'darwin' ? 'open' : 'xdg-open', [URL_LOCAL], { stdio: 'ignore', detached: true });
+    c.on('error', manual);
+    c.unref();
+  } catch (e) { manual(); }
 }
 
 server.on('error', e => {

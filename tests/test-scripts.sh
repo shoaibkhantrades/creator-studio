@@ -1,6 +1,7 @@
 #!/usr/bin/env bash
 # Tests install.sh, backup.sh and save-to-github.sh with a FAKE GitHub (local bare repos) and a fake `gh`.
 # Nothing real is contacted. Run from the app folder:  bash tests/test-scripts.sh
+# Works on Linux, macOS (bash 3.2) and Windows Git Bash. At the end it also runs tests/test-os.sh (OS detection + auto-install logic).
 APP="$(cd "$(dirname "$0")/.." && pwd)"
 T="$(mktemp -d)"; trap 'rm -rf "$T"' EXIT
 if command -v cygpath >/dev/null 2>&1; then APPW="$(cygpath -m "$APP")"; TW="$(cygpath -m "$T")"; else APPW="$APP"; TW="$T"; fi
@@ -8,11 +9,23 @@ pass=0; bad=0
 check() { if [ "$1" = 0 ]; then pass=$((pass+1)); echo "  PASS  $2"; else bad=$((bad+1)); echo "  FAIL  $2"; fi; }
 ok_if() { local d="$1"; shift; if "$@" >/dev/null 2>&1; then check 0 "$d"; else check 1 "$d"; fi; }
 
+# `git init -b main` needs Git 2.28+; this works on older Git too (the last argument is the folder)
+ginit() { local d="${!#}"; git init -q "$@" && git -C "$d" symbolic-ref HEAD refs/heads/main; }
+# `timeout` is GNU-only (not on macOS). Fallbacks: gtimeout (Homebrew coreutils), then perl (always on macOS).
+# Set CS_TEST_NO_TIMEOUT=1 to force the perl fallback.
+with_timeout() {
+  local secs=$1; shift
+  if [ -z "${CS_TEST_NO_TIMEOUT:-}" ] && command -v timeout >/dev/null 2>&1; then timeout "$secs" "$@"
+  elif [ -z "${CS_TEST_NO_TIMEOUT:-}" ] && command -v gtimeout >/dev/null 2>&1; then gtimeout "$secs" "$@"
+  else perl -e 'my $t=shift; my $pid=fork(); if(!$pid){ setpgrp(0,0); exec @ARGV or exit 127 } $SIG{ALRM}=sub{ kill "TERM", -$pid; waitpid($pid,0); exit 124 }; alarm $t; waitpid($pid,0); exit($? >> 8)' "$secs" "$@"
+  fi
+}
+
 # ---- fake GitHub ----
 mkdir -p "$T/gh/state" "$T/bin" "$T/srcrepo"
-git init -q --bare -b main "$T/gh/app.git"; git init -q --bare -b main "$T/gh/data.git"
+ginit --bare "$T/gh/app.git"; ginit --bare "$T/gh/data.git"
 ( cd "$APP" && tar cf - --exclude=data --exclude=backups --exclude=.git --exclude=tests . ) | ( cd "$T/srcrepo" && tar xf - )
-( cd "$T/srcrepo" && git init -q -b main && git add -A && git -c user.name=t -c user.email=t@t commit -qm app && git push -q "$T/gh/app.git" main )
+( cd "$T/srcrepo" && ginit . && git add -A && git -c user.name=t -c user.email=t@t commit -qm app && git push -q "$T/gh/app.git" main )
 cat > "$T/gitconfig" <<CFG
 [url "$T/gh/app.git"]
 	insteadOf = https://github.com/shoaibkhantrades/creator-studio.git
@@ -42,7 +55,7 @@ chmod +x "$T/bin/gh"; touch "$T/gh/state/loggedin" "$T/gh/state/repo_exists"
 export GIT_CONFIG_GLOBAL="$T/gitconfig" GIT_CONFIG_NOSYSTEM=1 PATH="$T/bin:$PATH"
 
 # ================= install.sh =================
-inst() { ( cd "$1" && CS_PORT=$2 timeout 6 bash "$APP/install.sh" >"$1.log" 2>&1 ); }
+inst() { ( cd "$1" && CS_PORT=$2 with_timeout 6 bash "$APP/install.sh" >"$1.log" 2>&1 ); }
 echo "install.sh"
 mkdir "$T/i1"; inst "$T/i1" 4831
 ok_if "empty folder: installed right there" test -f "$T/i1/server.js" -a -d "$T/i1/.git"
@@ -82,7 +95,7 @@ git -C "$T/gh/data.git" ls-tree -r --name-only main | grep -qE '\.db$|^data/'; [
 touch "$T/gh/state/public"; bk p1 4841 | grep -q "PUBLIC"; check $? "PUBLIC data repo is refused"; rm "$T/gh/state/public"
 
 # --- FIX: first push fails on a brand-new repo ---
-rm -rf "$T/gh/data.git" && git init -q --bare -b main "$T/gh/data.git"
+rm -rf "$T/gh/data.git" && ginit --bare "$T/gh/data.git"
 printf '#!/bin/sh\nexit 1\n' > "$T/gh/data.git/hooks/pre-receive"; chmod +x "$T/gh/data.git/hooks/pre-receive"
 mkpc p3; mkidea p3 "Idea three"
 out=$(bk p3 4843); echo "$out" | grep -q "Could not upload"; check $? "failed upload is reported as a problem"
@@ -108,7 +121,7 @@ out=$(bk p3 4843); echo "$out" | grep -q "points to"; check $? "a wrong origin i
 # ================= save-to-github.sh (public repo guard) =================
 echo "save-to-github.sh"
 rm -rf "$T/pub" && mkdir "$T/pub" && cp "$APP/save-to-github.sh" "$T/pub/" && printf 'data/\nbackups/\n' > "$T/pub/.gitignore"   # an OLD .gitignore, to prove the guard works on its own
-( cd "$T/pub" && git init -q -b main && git add -A && git commit -qm init && git remote add origin "$T/gh/app.git" )
+( cd "$T/pub" && ginit . && git add -A && git commit -qm init && git remote add origin "$T/gh/app.git" )
 cp "$T/p1/data/creator-studio.db" "$T/pub/my-copy.db"; echo '{}' > "$T/pub/creator-studio-export_2026.json"; echo '{}' > "$T/pub/creator-studio-sync.json"
 ( cd "$T/pub" && bash save-to-github.sh >"$T/pub.log" 2>&1 ); rc=$?
 [ $rc -ne 0 ] && grep -q STOPPED "$T/pub.log" && ! git -C "$T/pub" log --oneline | grep -q Update; check $? "FIX: guard STOPS the push when personal data files would be published"
@@ -116,5 +129,10 @@ ok_if "guard deleted nothing and un-staged everything" test -f "$T/pub/my-copy.d
 cp "$APP/.gitignore" "$T/pub/.gitignore"
 git -C "$T/pub" check-ignore -q my-copy.db; check $? ".gitignore covers *.db"
 git -C "$T/pub" check-ignore -q creator-studio-export_2026.json; check $? ".gitignore covers export JSON"
+
+
+# ================= extra checks for the new cross-platform logic =================
+echo "cross-platform: tools/os.sh, .command file, line endings"
+bash "$APP/tests/test-os.sh"; check $? "all OS tests (tests/test-os.sh) pass"
 
 echo; echo "$pass passed, $bad failed"; [ "$bad" = 0 ]

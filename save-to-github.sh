@@ -13,5 +13,16 @@ if [ -n "$bad" ]; then
   echo
   exit 1
 fi
-git commit -m "Update $(date '+%Y-%m-%d %H:%M')" || echo "Nothing new to commit"
+if git diff --cached --quiet; then
+  echo "Nothing new to commit"
+elif ! git commit -m "Update $(date '+%Y-%m-%d %H:%M')"; then
+  # (a new Mac or Linux PC has no Git name/email yet, which is the usual reason a commit fails)
+  echo
+  echo "  The commit did not work. If Git says it does not know who you are, run these two lines once"
+  echo "  (with your own name and email), then run this again:"
+  echo "    git config --global user.name \"Your Name\""
+  echo "    git config --global user.email \"you@example.com\""
+  echo
+  exit 1
+fi
 git push

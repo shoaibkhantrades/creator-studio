@@ -5,6 +5,7 @@
 # Works the same on a new PC: your GitHub data comes in, this PC's data goes up, nothing is deleted.
 # First run: installs GitHub CLI if needed, logs you in (browser), creates the private repo.
 # This never touches the Creator Studio source repo.
+# Works on Windows (Git Bash), macOS and Linux. Missing tools (Git, Node.js, GitHub CLI) are installed for you when possible.
 
 APP_DIR="$(cd "$(dirname "$0")" && pwd)"
 REPO_NAME="${CS_BACKUP_REPO:-creator-studio-data}"
@@ -19,18 +20,20 @@ say()  { printf '\n==> %s\n' "$*"; }
 ok()   { printf '    OK: %s\n' "$*"; }
 fail() { printf '\n    PROBLEM: %s\n\n' "$*" >&2; exit 1; }
 
+[ -f "$APP_DIR/tools/os.sh" ] || { printf '\n    PROBLEM: %s\n\n' "tools/os.sh is missing. Update the app by running the installer command again (see README.md)." >&2; exit 1; }
+# shellcheck source=tools/os.sh
+. "$APP_DIR/tools/os.sh"
+
 SERVER_PID=""
 cleanup() { [ -n "$SERVER_PID" ] && kill "$SERVER_PID" >/dev/null 2>&1; }
 trap cleanup EXIT
 
-find_gh() {
-  command -v gh >/dev/null 2>&1 && return 0
-  local d
-  for d in "/c/Program Files/GitHub CLI" "$(cygpath -u "${PROGRAMFILES:-C:\\Program Files}" 2>/dev/null)/GitHub CLI" "$(cygpath -u "${LOCALAPPDATA:-}" 2>/dev/null)/Programs/GitHub CLI"; do
-    [ -d "$d" ] && PATH="$d:$PATH"
-  done
-  export PATH; hash -r
-  command -v gh >/dev/null 2>&1
+hint_curl() {
+  case "$CS_OS" in
+    windows) echo "It comes with Git Bash: reinstall Git for Windows from https://git-scm.com/download/win" ;;
+    macos)   echo "It normally comes with macOS. Install it with  brew install curl  (Homebrew: https://brew.sh)." ;;
+    *)       echo "Install it with your package manager, for example  sudo apt-get install -y curl  (Debian/Ubuntu) or  sudo dnf install -y curl  (Fedora)." ;;
+  esac
 }
 
 app_up() { curl -fs "http://localhost:$PORT/api/health" 2>/dev/null | grep -q creator-studio; }
@@ -41,18 +44,34 @@ main() {
   echo "  ------------------------------"
 
   [ "$REPO_NAME" = "creator-studio" ] && fail "The backup repo cannot be named 'creator-studio' (that is the app's own repo). Use another name."
-  command -v git  >/dev/null 2>&1 || fail "Git is not installed. Install \"Git for Windows\" from https://git-scm.com/download/win"
-  command -v node >/dev/null 2>&1 || fail "Node.js was not found. Run the Creator Studio installer first."
-  command -v curl >/dev/null 2>&1 || fail "curl was not found (it comes with Git Bash)."
+  detect_os
+  if ! git_ok; then
+    if [ "$CS_OS" != windows ]; then say "Git is missing. Trying to install it..."; install_git </dev/null; hash -r 2>/dev/null; fi
+    git_ok || fail "Git is not installed. $(hint_git)"
+  fi
+  cs_find_node
+  if ! have node && [ "$CS_OS" != windows ]; then
+    say "Node.js is missing. Trying to install it..."
+    install_node; add_node_to_path
+  fi
+  have node || fail "Node.js was not found. Run the Creator Studio installer first."
+  node_ok || fail "Your Node.js ($(node -v 2>/dev/null)) is too old (need $MIN_MAJOR.$MIN_MINOR or newer). Run the Creator Studio installer again to update it."
+  have curl || fail "curl was not found. $(hint_curl)"
   [ -f "$APP_DIR/tools/sync.js" ] || fail "tools/sync.js is missing. Update the app by running the installer command again."
 
   # 1. GitHub CLI
   say "Checking for GitHub CLI..."
   if ! find_gh; then
-    command -v winget >/dev/null 2>&1 || fail "GitHub CLI is missing and winget is not available. Install it from https://cli.github.com , reopen Git Bash and run ./backup.sh again."
     say "Installing GitHub CLI, this may take a minute..."
-    winget install --id GitHub.cli -e --silent --accept-package-agreements --accept-source-agreements </dev/null || true
-    find_gh || fail "GitHub CLI did not install. Install it from https://cli.github.com , reopen Git Bash and run ./backup.sh again."
+    [ "$CS_OS" = linux ] && echo "    Linux may ask for your password (sudo) to install packages."
+    if ! install_gh; then
+      case "$CS_OS" in
+        windows) fail "GitHub CLI is missing and winget is not available. $(hint_gh)" ;;
+        macos)   fail "GitHub CLI is missing and Homebrew is not available. $(hint_gh)" ;;
+        *)       fail "GitHub CLI is missing and could not be installed automatically (it needs sudo or root, and a Debian/Ubuntu, Fedora or Arch type of Linux). $(hint_gh)" ;;
+      esac
+    fi
+    find_gh || fail "GitHub CLI did not install. $(hint_gh)"
   fi
   ok "GitHub CLI found"
 

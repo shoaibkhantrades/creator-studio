@@ -550,7 +550,7 @@ function viewSettings() {
           return '<tr style="cursor:default"><td class="num">' + esc(fmtTime(x.created)) + '</td><td>' + esc(BACKUP_KIND[x.kind] || x.kind) + '</td><td class="num">' + fmtSize(x.size) + '</td><td><div class="row end"><button class="btn danger sm" type="button" data-restore="' + esc(x.name) + '" data-when="' + esc(fmtTime(x.created)) + '">Restore this copy</button></div></td></tr>';
         }).join('') + '</tbody></table>' : '<div class="empty sm">No backups yet. Click "Backup now".</div>') +
       '</section>' +
-      '<section class="card"><div class="card-h"><div><h2>Appearance</h2><p>"Match my computer" follows your Windows light or dark setting.</p></div></div>' +
+      '<section class="card"><div class="card-h"><div><h2>Appearance</h2><p>"Match my computer" follows the light or dark setting of your computer.</p></div></div>' +
         '<div class="seg" role="group" aria-label="Theme"><button type="button" data-th="system" aria-pressed="' + (mode === 'system') + '">Match my computer</button><button type="button" data-th="light" aria-pressed="' + (mode === 'light') + '">Light</button><button type="button" data-th="dark" aria-pressed="' + (mode === 'dark') + '">Dark</button></div>' +
       '</section></div></div>';
     $('#s-backup').onclick = function (e) {
