@@ -4,7 +4,8 @@
 # Safe to re-run: it updates the app and opens it again.
 
 REPO_URL="https://github.com/shoaibkhantrades/creator-studio.git"
-APP_DIR="${CS_INSTALL_DIR:-$HOME/creator-studio}"
+START_DIR="$PWD"
+APP_DIR="${CS_INSTALL_DIR:-}"
 MIN_MAJOR=22
 MIN_MINOR=13
 
@@ -71,6 +72,17 @@ main() {
     fi
   fi
 
+  # Where to install: the folder you are standing in
+  if [ -z "$APP_DIR" ]; then
+    if [ -f "$START_DIR/server.js" ] && [ -d "$START_DIR/.git" ]; then
+      APP_DIR="$START_DIR"                      # already inside Creator Studio: update it
+    elif [ -z "$(ls -A "$START_DIR" 2>/dev/null)" ]; then
+      APP_DIR="$START_DIR"                      # empty folder: install right here
+    else
+      APP_DIR="$START_DIR/creator-studio"       # folder has other files: use a subfolder
+    fi
+  fi
+
   # 3. Download or update the app
   if [ -d "$APP_DIR/.git" ]; then
     say "Creator Studio is already here. Checking for updates..."
@@ -79,8 +91,8 @@ main() {
     else
       warn "Could not update (you may have changed app files). Continuing with the version you have."
     fi
-  elif [ -e "$APP_DIR" ]; then
-    fail "The folder $APP_DIR already exists but is not a Creator Studio copy. Move or rename it, then run this command again."
+  elif [ -e "$APP_DIR" ] && [ -n "$(ls -A "$APP_DIR" 2>/dev/null)" ]; then
+    fail "The folder $APP_DIR already has other files in it and is not a Creator Studio copy. Use an empty folder, then run this command again."
   else
     say "Downloading Creator Studio..."
     git clone "$REPO_URL" "$APP_DIR" </dev/null || fail "Download failed. Check your internet connection and try again."
@@ -105,7 +117,10 @@ main() {
 
   # 5. Launch
   say "All set! Opening Creator Studio now."
-  echo "    Next time, just run:  bash ~/creator-studio/start.sh"
+  WIN_DIR="$(cygpath -w "$APP_DIR" 2>/dev/null || echo "$APP_DIR")"
+  echo "    Your app folder:  $WIN_DIR"
+  echo "    To open it in Windows, run:  explorer \"$WIN_DIR\""
+  echo "    Next time, just run:  bash \"$APP_DIR/start.sh\""
   bash ./start.sh
 }
 
