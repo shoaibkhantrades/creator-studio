@@ -42,8 +42,8 @@ curl -fsSL https://raw.githubusercontent.com/shoaibkhantrades/creator-studio/mai
 ```
 
 **What this does:**
-1. Checks for Git. If it is missing, it uses Homebrew if you have it; otherwise macOS opens a window that offers to install Apple's developer tools (they include Git). Click **Install**, wait, then run the line again.
-2. Checks for Node.js 22.13 or newer. If it is missing or too old, it installs it with **Homebrew** (`brew install node`). No Homebrew? It tells you to install Node.js from https://nodejs.org (the macOS installer) or to get Homebrew from https://brew.sh, and then to run the line again.
+1. Checks for Git. If it is missing, it uses Homebrew if you have it; otherwise macOS opens a window that offers to install Apple's developer tools (they include Git). Click **Install**; the installer waits and carries on by itself.
+2. Checks for Node.js 22.13 or newer. If it is missing or too old, it installs it: with **Homebrew** (`brew install node`) if you have it, otherwise it downloads the official macOS installer from nodejs.org, checks it, and installs it. macOS asks for your Mac login password (nothing shows while you type; that is normal).
 3. Downloads Creator Studio into that folder (or updates it if it is already there).
 4. Opens Creator Studio in your browser.
 
@@ -89,7 +89,7 @@ Same on every system. From inside the app folder:
 ./backup.sh --all    # also copy the app's backups/ folder to GitHub
 ```
 
-The first time, it installs the GitHub CLI if needed (Windows: winget. macOS: Homebrew. Ubuntu/Debian: GitHub's apt repository. Fedora: dnf. Arch: pacman), opens your browser so you can log in to **your own** GitHub account, and creates a **private** repo called `creator-studio-data` there. After that, the same command works every time. If it cannot install the GitHub CLI for you, it tells you exactly where to get it.
+The first time, it installs the GitHub CLI if needed (Windows: winget. macOS: Homebrew, or a download from GitHub if you have no Homebrew. Ubuntu/Debian: GitHub's apt repository. Fedora: dnf. Arch: pacman), opens your browser so you can log in to **your own** GitHub account, and creates a **private** repo called `creator-studio-data` there. After that, the same command works every time. If it cannot install the GitHub CLI for you, it tells you exactly where to get it.
 
 **Using a second computer?** Install Creator Studio there (Quick Install above), then run `./backup.sh` and log in to the same GitHub account. Your saved data comes into the new computer, and anything already on it goes up to GitHub. **Nothing is deleted on either side.** (Windows, Mac and Linux computers can share the same data.)
 

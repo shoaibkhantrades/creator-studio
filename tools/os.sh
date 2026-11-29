@@ -131,15 +131,60 @@ apt_candidate_ok() {
   [ -n "$c" ] && [ "$c" != "(none)" ] && ver_ge "$c" "$MIN_MAJOR" "$MIN_MINOR"
 }
 
+# ---- macOS without Homebrew: download the official installers ourselves ----
+cs_sha256() {   # prints the SHA-256 of a file (macOS has shasum; Linux/Git Bash have sha256sum)
+  if have shasum; then shasum -a 256 "$1" | cut -d' ' -f1
+  elif have sha256sum; then sha256sum "$1" | cut -d' ' -f1
+  else return 1; fi
+}
+cs_tmpdir() { local d; d="$(mktemp -d 2>/dev/null)" || { d="/tmp/cs-dl.$$"; mkdir -p "$d" || return 1; }; echo "$d"; }
+# Node.js: the official macOS installer (.pkg, works on Intel and Apple chips) from nodejs.org, checked with nodejs.org's SHA-256 list
+mac_install_node_pkg() {
+  local base="https://nodejs.org/dist/latest-v${CS_NODE_MAJOR}.x" tmp sums name want got rc
+  have curl || return 1
+  [ "$(id -u 2>/dev/null)" = "0" ] || have sudo || return 1
+  sums="$(curl -fsSL "$base/SHASUMS256.txt")" || { cs_say "Could not reach nodejs.org. Check your internet connection."; return 1; }
+  name="$(printf '%s\n' "$sums" | sed -n 's/^[0-9a-f]\{64\}  *\(node-v[0-9][0-9.]*\.pkg\)$/\1/p' | head -n 1)"
+  [ -n "$name" ] || return 1
+  want="$(printf '%s\n' "$sums" | sed -n "s/^\([0-9a-f]\{64\}\)  *$name\$/\1/p" | head -n 1)"
+  [ -n "$want" ] || return 1
+  tmp="$(cs_tmpdir)" || return 1
+  cs_say "Downloading $name from nodejs.org (about 75 MB, please wait)..."
+  if ! curl -fSL --progress-bar "$base/$name" -o "$tmp/$name"; then rm -rf "$tmp"; cs_say "The download did not finish."; return 1; fi
+  got="$(cs_sha256 "$tmp/$name")"
+  if [ -z "$got" ] || [ "$got" != "$want" ]; then rm -rf "$tmp"; cs_say "The downloaded file is damaged (checksum does not match), so it was NOT installed. Run this command again."; return 1; fi
+  cs_say "Download checked. Installing Node.js now."
+  cs_say "macOS will ask for your Mac password (the one you use to log in to this Mac)."
+  cs_say "While you type it, nothing appears on the screen. That is normal. Type it and press Enter."
+  root_cmd installer -pkg "$tmp/$name" -target / </dev/null; rc=$?
+  rm -rf "$tmp"
+  return $rc
+}
+# Git on a Mac without Homebrew: Apple's developer tools. macOS shows its own window; we wait until it is done.
+mac_clt_git_ok() { local d; d="$(xcode-select -p 2>/dev/null)" && [ -n "$d" ] && [ -x "$d/usr/bin/git" ]; }
+mac_wait_for_clt() {
+  local waited=0 limit="${CS_XCODE_WAIT:-1800}"
+  while [ "$waited" -lt "$limit" ]; do
+    mac_clt_git_ok && return 0
+    sleep 5; waited=$((waited + 5))
+    case $((waited % 60)) in 0) cs_say "Still waiting for the Apple developer tools to finish installing ($((waited / 60)) min)..." ;; esac
+  done
+  mac_clt_git_ok
+}
+
 # install_git / install_node: try to install; return non-zero when it is not possible.
 # The caller re-checks afterwards and prints the OS-specific hint if it still did not work.
 install_git() {
   case "$CS_OS" in
     macos)
       if find_brew; then brew install git </dev/null; return $?; fi
-      if have xcode-select; then
+      have xcode-select || return 1
+      mac_clt_git_ok && return 0
+      if xcode-select --install >/dev/null 2>&1; then
+        cs_say "A window opened asking to install the Apple developer tools (this includes Git)."
+        cs_say "Click Install (and Agree). I will wait here and continue by myself when it is done. This can take 5 to 15 minutes."
+        mac_wait_for_clt && return 0
         cs_say "A window may open asking to install the Apple developer tools (this includes Git). Click Install, wait until it finishes, then run this command again."
-        xcode-select --install >/dev/null 2>&1
       fi
       return 1 ;;
     linux)
@@ -163,7 +208,7 @@ install_node() {
       add_node_to_path
       return 0 ;;
     macos)
-      find_brew || return 1
+      if ! find_brew; then mac_install_node_pkg; return $?; fi
       if brew list --versions node >/dev/null 2>&1; then brew upgrade node </dev/null || true
       else brew install node </dev/null || return 1; fi
       PATH="$(brew --prefix 2>/dev/null)/bin:$PATH"; export PATH; hash -r 2>/dev/null
@@ -211,12 +256,37 @@ find_gh() {
       [ -d "$d" ] && PATH="$d:$PATH"
     done
   else
-    for d in /opt/homebrew/bin /usr/local/bin /home/linuxbrew/.linuxbrew/bin; do
+    for d in /opt/homebrew/bin /usr/local/bin /home/linuxbrew/.linuxbrew/bin "$HOME/.local/bin"; do
       [ -x "$d/gh" ] && PATH="$d:$PATH"
     done
   fi
   export PATH; hash -r 2>/dev/null
   have gh
+}
+# GitHub CLI on a Mac without Homebrew: GitHub's own release zip, checked with GitHub's checksum file,
+# put in ~/.local/bin (no password needed)
+mac_install_gh_zip() {
+  local tag ver arch name base want got tmp dest="$HOME/.local/bin"
+  have curl && have unzip || return 1
+  tag="$(curl -fsSLI -o /dev/null -w '%{url_effective}' https://github.com/cli/cli/releases/latest)" || { cs_say "Could not reach GitHub. Check your internet connection."; return 1; }
+  ver="${tag##*/v}"
+  case "$ver" in ''|*[!0-9.]*) return 1 ;; esac
+  case "$(uname -m 2>/dev/null)" in arm64|aarch64) arch=arm64 ;; *) arch=amd64 ;; esac
+  name="gh_${ver}_macOS_${arch}.zip"
+  base="https://github.com/cli/cli/releases/download/v$ver"
+  want="$(curl -fsSL "$base/gh_${ver}_checksums.txt" | sed -n "s/^\([0-9a-f]\{64\}\)  *$name\$/\1/p" | head -n 1)"
+  [ -n "$want" ] || return 1
+  tmp="$(cs_tmpdir)" || return 1
+  cs_say "Downloading GitHub CLI $ver from github.com..."
+  if ! curl -fsSL "$base/$name" -o "$tmp/$name"; then rm -rf "$tmp"; return 1; fi
+  got="$(cs_sha256 "$tmp/$name")"
+  if [ -z "$got" ] || [ "$got" != "$want" ]; then rm -rf "$tmp"; cs_say "The downloaded file is damaged (checksum does not match), so it was NOT installed."; return 1; fi
+  if ! unzip -q -o "$tmp/$name" -d "$tmp" || [ ! -f "$tmp/gh_${ver}_macOS_${arch}/bin/gh" ]; then rm -rf "$tmp"; return 1; fi
+  mkdir -p "$dest" && cp "$tmp/gh_${ver}_macOS_${arch}/bin/gh" "$dest/gh" && chmod +x "$dest/gh" || { rm -rf "$tmp"; return 1; }
+  rm -rf "$tmp"
+  PATH="$dest:$PATH"; export PATH; hash -r 2>/dev/null
+  cs_say "GitHub CLI installed in $dest"
+  return 0
 }
 install_gh() {
   local tmp arch
@@ -226,8 +296,8 @@ install_gh() {
       winget install --id GitHub.cli -e --silent --accept-package-agreements --accept-source-agreements </dev/null || true
       return 0 ;;
     macos)
-      find_brew || return 1
-      brew install gh </dev/null ;;
+      if find_brew; then brew install gh </dev/null; return $?; fi
+      mac_install_gh_zip ;;
     linux)
       can_root || return 1
       case "$CS_DISTRO" in

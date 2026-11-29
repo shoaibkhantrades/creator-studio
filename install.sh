@@ -140,15 +140,60 @@ apt_candidate_ok() {
   [ -n "$c" ] && [ "$c" != "(none)" ] && ver_ge "$c" "$MIN_MAJOR" "$MIN_MINOR"
 }
 
+# ---- macOS without Homebrew: download the official installers ourselves ----
+cs_sha256() {   # prints the SHA-256 of a file (macOS has shasum; Linux/Git Bash have sha256sum)
+  if have shasum; then shasum -a 256 "$1" | cut -d' ' -f1
+  elif have sha256sum; then sha256sum "$1" | cut -d' ' -f1
+  else return 1; fi
+}
+cs_tmpdir() { local d; d="$(mktemp -d 2>/dev/null)" || { d="/tmp/cs-dl.$$"; mkdir -p "$d" || return 1; }; echo "$d"; }
+# Node.js: the official macOS installer (.pkg, works on Intel and Apple chips) from nodejs.org, checked with nodejs.org's SHA-256 list
+mac_install_node_pkg() {
+  local base="https://nodejs.org/dist/latest-v${CS_NODE_MAJOR}.x" tmp sums name want got rc
+  have curl || return 1
+  [ "$(id -u 2>/dev/null)" = "0" ] || have sudo || return 1
+  sums="$(curl -fsSL "$base/SHASUMS256.txt")" || { cs_say "Could not reach nodejs.org. Check your internet connection."; return 1; }
+  name="$(printf '%s\n' "$sums" | sed -n 's/^[0-9a-f]\{64\}  *\(node-v[0-9][0-9.]*\.pkg\)$/\1/p' | head -n 1)"
+  [ -n "$name" ] || return 1
+  want="$(printf '%s\n' "$sums" | sed -n "s/^\([0-9a-f]\{64\}\)  *$name\$/\1/p" | head -n 1)"
+  [ -n "$want" ] || return 1
+  tmp="$(cs_tmpdir)" || return 1
+  cs_say "Downloading $name from nodejs.org (about 75 MB, please wait)..."
+  if ! curl -fSL --progress-bar "$base/$name" -o "$tmp/$name"; then rm -rf "$tmp"; cs_say "The download did not finish."; return 1; fi
+  got="$(cs_sha256 "$tmp/$name")"
+  if [ -z "$got" ] || [ "$got" != "$want" ]; then rm -rf "$tmp"; cs_say "The downloaded file is damaged (checksum does not match), so it was NOT installed. Run this command again."; return 1; fi
+  cs_say "Download checked. Installing Node.js now."
+  cs_say "macOS will ask for your Mac password (the one you use to log in to this Mac)."
+  cs_say "While you type it, nothing appears on the screen. That is normal. Type it and press Enter."
+  root_cmd installer -pkg "$tmp/$name" -target / </dev/null; rc=$?
+  rm -rf "$tmp"
+  return $rc
+}
+# Git on a Mac without Homebrew: Apple's developer tools. macOS shows its own window; we wait until it is done.
+mac_clt_git_ok() { local d; d="$(xcode-select -p 2>/dev/null)" && [ -n "$d" ] && [ -x "$d/usr/bin/git" ]; }
+mac_wait_for_clt() {
+  local waited=0 limit="${CS_XCODE_WAIT:-1800}"
+  while [ "$waited" -lt "$limit" ]; do
+    mac_clt_git_ok && return 0
+    sleep 5; waited=$((waited + 5))
+    case $((waited % 60)) in 0) cs_say "Still waiting for the Apple developer tools to finish installing ($((waited / 60)) min)..." ;; esac
+  done
+  mac_clt_git_ok
+}
+
 # install_git / install_node: try to install; return non-zero when it is not possible.
 # The caller re-checks afterwards and prints the OS-specific hint if it still did not work.
 install_git() {
   case "$CS_OS" in
     macos)
       if find_brew; then brew install git </dev/null; return $?; fi
-      if have xcode-select; then
+      have xcode-select || return 1
+      mac_clt_git_ok && return 0
+      if xcode-select --install >/dev/null 2>&1; then
+        cs_say "A window opened asking to install the Apple developer tools (this includes Git)."
+        cs_say "Click Install (and Agree). I will wait here and continue by myself when it is done. This can take 5 to 15 minutes."
+        mac_wait_for_clt && return 0
         cs_say "A window may open asking to install the Apple developer tools (this includes Git). Click Install, wait until it finishes, then run this command again."
-        xcode-select --install >/dev/null 2>&1
       fi
       return 1 ;;
     linux)
@@ -172,7 +217,7 @@ install_node() {
       add_node_to_path
       return 0 ;;
     macos)
-      find_brew || return 1
+      if ! find_brew; then mac_install_node_pkg; return $?; fi
       if brew list --versions node >/dev/null 2>&1; then brew upgrade node </dev/null || true
       else brew install node </dev/null || return 1; fi
       PATH="$(brew --prefix 2>/dev/null)/bin:$PATH"; export PATH; hash -r 2>/dev/null
@@ -236,7 +281,7 @@ main() {
       windows)
         have winget || fail "Could not install Node.js automatically (winget is not available). $(hint_node)" ;;
       macos)
-        find_brew || fail "Could not install Node.js automatically (Homebrew is not installed). $(hint_node)" ;;
+        find_brew || have curl || fail "Could not install Node.js automatically (Homebrew is not installed and curl is missing). $(hint_node)" ;;
       linux)
         can_root || fail "Could not install Node.js automatically (this needs administrator rights, and neither root nor sudo is available). $(hint_node)"
         [ "$CS_DISTRO" != other ] || fail "Could not install Node.js automatically (your Linux type is not one I know how to set up). $(hint_node)" ;;

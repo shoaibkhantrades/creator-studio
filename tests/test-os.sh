@@ -17,22 +17,43 @@ lacks() { case "$1" in *"$2"*) return 1 ;; esac; return 0; }
 STUB="$T/stub"; NSTUB="$T/nstub"; mkdir -p "$STUB" "$NSTUB" "$T/empty" "$T/w"
 export STUB_LOG="$T/log" CYG_LOG="$T/cyglog"; : > "$STUB_LOG"; : > "$CYG_LOG"
 mkstub() { printf '#!/usr/bin/env bash\n%s\n' "$2" > "$1/$3"; chmod +x "$1/$3"; }
-mkstub "$STUB" 'echo "${STUB_UNAME:-Linux}"' uname
+mkstub "$STUB" 'if [ "$1" = -m ]; then echo "${STUB_MACHINE:-x86_64}"; else echo "${STUB_UNAME:-Linux}"; fi' uname
 mkstub "$STUB" 'echo "${STUB_UID:-1000}"' id
 mkstub "$STUB" 'echo "sudo $*" >> "$STUB_LOG"
 case "$1" in apt-get|env|dnf|pacman|bash|brew) exec "$@" ;; esac
 exit 0' sudo
-for n in apt-get dnf pacman winget xcode-select; do mkstub "$STUB" 'echo "'"$n"' $*" >> "$STUB_LOG"; exit "${STUB_FAIL:-0}"' "$n"; done
+for n in apt-get dnf pacman winget installer; do mkstub "$STUB" 'echo "'"$n"' $*" >> "$STUB_LOG"; exit "${STUB_FAIL:-0}"' "$n"; done
 mkstub "$STUB" 'echo "brew $*" >> "$STUB_LOG"
 [ "$1" = list ] && { [ -n "$STUB_BREW_HAS_NODE" ] && exit 0; exit 1; }
 [ "$1" = "--prefix" ] && { echo /opt/brewstub; exit 0; }
 exit 0' brew
 mkstub "$STUB" 'printf "nodejs:\n  Installed: (none)\n  Candidate: %s\n" "${STUB_APT_CAND:-18.19.1+dfsg-6}"' apt-cache
+mkstub "$STUB" 'echo "xcode-select $*" >> "$STUB_LOG"
+if [ "$1" = -p ]; then [ -n "$STUB_CLT" ] && { echo "$STUB_CLT"; exit 0; }; exit 2; fi
+exit "${STUB_FAIL:-0}"' xcode-select
+# fake curl: every download gets the same small body; checksum lists (nodejs.org, GitHub) list that body's real SHA-256
 mkstub "$STUB" 'echo "curl $*" >> "$STUB_LOG"
-while [ $# -gt 0 ]; do if [ "$1" = "-o" ]; then echo "echo downloaded-script-ran >> \"\$STUB_LOG\"" > "$2"; fi; shift; done
+[ -n "$STUB_CURL_FAIL" ] && exit 22
+out=""; url=""; weff=""
+while [ $# -gt 0 ]; do case "$1" in -o) out="$2"; shift ;; -w) weff=1; shift ;; http*) url="$1" ;; esac; shift; done
+if [ -n "$weff" ]; then case "$url" in *releases/latest) printf "https://github.com/cli/cli/releases/tag/v2.99.0" ;; esac; exit 0; fi
+if [ -n "$out" ]; then if [ -n "$STUB_BAD_DL" ]; then echo damaged > "$out"; else echo "echo downloaded-script-ran >> \"\$STUB_LOG\"" > "$out"; fi; exit 0; fi
+case "$url" in
+  *SHASUMS256.txt) printf "%s  node-v22.99.0-darwin-arm64.tar.gz\n%s  node-v22.99.0.pkg\n%s  node-v22.99.0-x64.msi\n" "$STUB_SUM" "$STUB_SUM" "$STUB_SUM" ;;
+  *checksums.txt)  printf "%s  gh_2.99.0_linux_amd64.tar.gz\n%s  gh_2.99.0_macOS_amd64.zip\n%s  gh_2.99.0_macOS_arm64.zip\n" "$STUB_SUM" "$STUB_SUM" "$STUB_SUM" ;;
+esac
 exit 0' curl
+# fake unzip: makes the folder layout of GitHub CLI's macOS zip
+mkstub "$STUB" 'echo "unzip $*" >> "$STUB_LOG"
+z=""; d="."
+while [ $# -gt 0 ]; do case "$1" in -d) d="$2"; shift ;; *.zip) z="$1" ;; esac; shift; done
+b="$(basename "$z" .zip)"; mkdir -p "$d/$b/bin" && printf "#!/bin/sh\necho gh-stub\n" > "$d/$b/bin/gh"' unzip
 mkstub "$STUB" 'echo "cygpath $*" >> "$CYG_LOG"; exit 1' cygpath
 export PATH="$STUB:$PATH"
+printf '%s\n' 'echo downloaded-script-ran >> "$STUB_LOG"' > "$T/body"
+if command -v shasum >/dev/null 2>&1; then STUB_SUM="$(shasum -a 256 "$T/body" | cut -d' ' -f1)"; else STUB_SUM="$(sha256sum "$T/body" | cut -d' ' -f1)"; fi
+export STUB_SUM CS_XCODE_WAIT=0     # never really wait for Apple's developer tools in tests
+mkdir -p "$T/clt/usr/bin" && printf '#!/bin/sh\n' > "$T/clt/usr/bin/git" && chmod +x "$T/clt/usr/bin/git"
 
 printf 'ID=ubuntu\nID_LIKE=debian\n' > "$T/rel-ubuntu"
 printf 'ID=debian\n' > "$T/rel-debian"
@@ -94,9 +115,25 @@ reset; in_os MINGW64_NT "" install_node; rc=$?
 reset; CS_HIDE_CMDS=winget in_os MINGW64_NT "" install_node; [ $? -ne 0 ]; check $? "Windows without winget: reports it cannot (caller prints instructions)"
 reset; in_os Darwin "" install_node; logged "brew install node"; check $? "macOS: brew install node"
 reset; STUB_BREW_HAS_NODE=1 in_os Darwin "" install_node; logged "brew upgrade node"; check $? "macOS with old brew node: brew upgrade node"
-reset; CS_HIDE_CMDS=brew in_os Darwin "" install_node; rc=$?; [ $rc -ne 0 ] && [ ! -s "$STUB_LOG" ]; check $? "macOS without Homebrew: nothing is run, instructions are shown"
+reset; out="$(CS_HIDE_CMDS=brew in_os Darwin "" install_node)"; rc=$?; L="$(cat "$STUB_LOG")"
+[ $rc = 0 ] && has "$L" "https://nodejs.org/dist/latest-v22.x/SHASUMS256.txt" && has "$L" "https://nodejs.org/dist/latest-v22.x/node-v22.99.0.pkg" && has "$L" "sudo installer -pkg" && has "$L" "node-v22.99.0.pkg -target /"; check $? "macOS without Homebrew: downloads the official Node.js .pkg from nodejs.org and installs it"
+has "$out" "Mac password" && has "$out" "nothing appears"; check $? "macOS without Homebrew: explains the password prompt"
+reset; CS_NODE_MAJOR=24 CS_HIDE_CMDS=brew in_os Darwin "" install_node >/dev/null; logged "latest-v24.x"; check $? "macOS: CS_NODE_MAJOR changes the Node.js line"
+reset; out="$(STUB_BAD_DL=1 CS_HIDE_CMDS=brew in_os Darwin "" install_node)"; rc=$?
+[ $rc -ne 0 ] && ! logged "installer" && has "$out" "damaged"; check $? "macOS: a damaged Node.js download is NOT installed"
+reset; out="$(STUB_CURL_FAIL=1 CS_HIDE_CMDS=brew in_os Darwin "" install_node)"; rc=$?
+[ $rc -ne 0 ] && ! logged "installer" && has "$out" "internet"; check $? "macOS: no internet gives a clear message, nothing installed"
+reset; STUB_UID=0 CS_HIDE_CMDS=brew in_os Darwin "" install_node >/dev/null; L="$(cat "$STUB_LOG")"
+has "$L" "installer" && lacks "$L" "sudo "; check $? "macOS as root: installer runs without sudo"
+reset; CS_HIDE_CMDS="brew curl" in_os Darwin "" install_node; rc=$?; [ $rc -ne 0 ] && [ ! -s "$STUB_LOG" ]; check $? "macOS without Homebrew and curl: nothing is run, instructions are shown"
 reset; in_os Darwin "" install_git; logged "brew install git"; check $? "macOS: brew install git"
-reset; CS_HIDE_CMDS=brew in_os Darwin "" install_git; rc=$?; [ $rc -ne 0 ] && logged "xcode-select --install"; check $? "macOS without Homebrew: asks for Apple developer tools"
+reset; CS_HIDE_CMDS=brew in_os Darwin "" install_git >/dev/null; rc=$?; [ $rc -ne 0 ] && logged "xcode-select --install"; check $? "macOS without Homebrew: asks for Apple developer tools"
+reset; out="$(STUB_CLT="$T/clt" CS_HIDE_CMDS=brew in_os Darwin "" install_git)"; rc=$?
+[ $rc = 0 ] && ! logged "xcode-select --install"; check $? "macOS: developer tools already there: nothing to install"
+# the tools appear while we wait (fake: the folder shows up after the first check)
+reset; ( sleep 3; touch "$T/clt-ready" ) &
+out="$(CS_XCODE_WAIT=30 CS_HIDE_CMDS=brew in_os Darwin "" 'xcode-select() { echo "xcode-select $*" >> "$STUB_LOG"; if [ "$1" = -p ]; then [ -f "$T/clt-ready" ] && { echo "$T/clt"; return 0; }; return 2; fi; return 0; }; install_git')"; rc=$?
+[ $rc = 0 ] && logged "xcode-select --install" && has "$out" "I will wait here"; check $? "macOS: waits for the Apple developer tools window, then continues by itself"
 reset; STUB_APT_CAND=18.19.1+dfsg-6 in_os Linux "$T/rel-ubuntu" install_node
 L="$(cat "$STUB_LOG")"
 has "$L" "curl -fsSL https://deb.nodesource.com/setup_22.x" && has "$L" "downloaded-script-ran" && has "$L" "apt-get install -y nodejs"; check $? "Ubuntu with old distro Node: NodeSource setup, then apt-get install nodejs"
@@ -118,6 +155,17 @@ reset; in_os Linux "$T/rel-fedora" install_git; logged "dnf install -y git"; che
 reset; in_os Linux "$T/rel-arch" install_git; logged "pacman -S --noconfirm --needed git"; check $? "Arch: pacman -S git"
 reset; in_os MINGW64_NT "" install_gh; logged "winget install --id GitHub.cli -e --silent --accept-package-agreements --accept-source-agreements"; check $? "Windows: winget GitHub.cli command is unchanged"
 reset; in_os Darwin "" install_gh; logged "brew install gh"; check $? "macOS: brew install gh"
+mkdir -p "$T/home"
+reset; out="$(HOME="$T/home" CS_HIDE_CMDS=brew in_os Darwin "" 'install_gh && command -v gh')"; rc=$?; L="$(cat "$STUB_LOG")"
+[ $rc = 0 ] && [ -x "$T/home/.local/bin/gh" ] && has "$L" "releases/download/v2.99.0/gh_2.99.0_macOS_amd64.zip" && has "$L" "gh_2.99.0_checksums.txt" && lacks "$L" "sudo" && has "$out" "$T/home/.local/bin/gh"; check $? "macOS without Homebrew: GitHub CLI from GitHub's release zip, no password needed"
+rm -rf "$T/home/.local"
+reset; HOME="$T/home" STUB_MACHINE=arm64 CS_HIDE_CMDS=brew in_os Darwin "" install_gh >/dev/null; logged "gh_2.99.0_macOS_arm64.zip"; check $? "macOS Apple chip: arm64 GitHub CLI"
+rm -rf "$T/home/.local"
+reset; out="$(HOME="$T/home" STUB_BAD_DL=1 CS_HIDE_CMDS=brew in_os Darwin "" install_gh)"; rc=$?
+[ $rc -ne 0 ] && [ ! -e "$T/home/.local/bin/gh" ] && has "$out" "damaged"; check $? "macOS: a damaged GitHub CLI download is NOT installed"
+mkdir -p "$T/home/.local/bin" && printf '#!/bin/sh\n' > "$T/home/.local/bin/gh" && chmod +x "$T/home/.local/bin/gh"
+HOME="$T/home" CS_HIDE_CMDS=brew in_os Darwin "" 'PATH="$STUB:/usr/bin:/bin"; find_gh'; check $? "macOS: next run finds GitHub CLI in ~/.local/bin"
+rm -rf "$T/home/.local"
 reset; in_os Linux "$T/rel-arch" install_gh; logged "github-cli"; check $? "Arch: pacman github-cli"
 reset; in_os Linux "$T/rel-fedora" install_gh; logged "dnf install -y gh"; check $? "Fedora: dnf install gh"
 reset; in_os Linux "$T/rel-ubuntu" install_gh; L="$(cat "$STUB_LOG")"
@@ -131,15 +179,17 @@ has "$out" "xcode-select --install" && lacks "$out" "Git for Windows" && lacks "
 reset; out="$(STUB_UNAME=Linux CS_OS_RELEASE="$T/rel-ubuntu" CS_HIDE_CMDS="git" runs bash "$APP/install.sh")"
 has "$out" "sudo apt-get install -y git" && lacks "$out" "Git for Windows" && logged "apt-get install -y git"; check $? "install.sh on Ubuntu without Git: tries apt-get, then shows the apt command"
 reset; out="$(STUB_UNAME=Darwin CS_HIDE_CMDS="node brew" runs bash "$APP/install.sh")"; rc=$?
-[ $rc -ne 0 ] && has "$out" "Homebrew is not installed" && has "$out" "https://nodejs.org" && lacks "$out" "winget"; check $? "install.sh on Mac without Node and Homebrew: clear Mac instructions"
+[ $rc -ne 0 ] && logged "sudo installer -pkg" && has "$out" "Mac password" && has "$out" "did not install correctly" && lacks "$out" "winget"; check $? "install.sh on Mac without Homebrew: installs Node.js from nodejs.org by itself, then checks again"
+reset; out="$(STUB_UNAME=Darwin CS_HIDE_CMDS="node brew curl" runs bash "$APP/install.sh")"; rc=$?
+[ $rc -ne 0 ] && has "$out" "Homebrew is not installed" && has "$out" "https://nodejs.org" && lacks "$out" "winget"; check $? "install.sh on Mac without Node, Homebrew and curl: clear Mac instructions"
 reset; out="$(STUB_UNAME=Linux CS_OS_RELEASE="$T/rel-suse" CS_HIDE_CMDS="node" runs bash "$APP/install.sh")"; rc=$?
 [ $rc -ne 0 ] && has "$out" "nodesource" && lacks "$out" "winget" && [ ! -s "$STUB_LOG" ]; check $? "install.sh on unknown Linux without Node: manual instructions, nothing run"
 reset; out="$(STUB_UNAME=Linux CS_OS_RELEASE="$T/rel-ubuntu" CS_HIDE_CMDS="node sudo" runs bash "$APP/install.sh")"
 has "$out" "administrator rights" && lacks "$out" "winget"; check $? "install.sh on Linux without Node, root or sudo: says why"
 reset; out="$(STUB_UNAME=Darwin CS_HIDE_CMDS="node" runs bash "$APP/install.sh")"
 has "$out" "brew install node" && has "$out" "did not install correctly"; check $? "install.sh on Mac with Homebrew: runs brew install node, then checks again"
-reset; out="$(STUB_UNAME=Darwin CS_HIDE_CMDS="gh brew" runs bash "$APP/backup.sh")"; rc=$?
-[ $rc -ne 0 ] && has "$out" "Homebrew is not available" && lacks "$out" "winget" && lacks "$out" "Git Bash"; check $? "backup.sh on Mac without gh/Homebrew: Mac instructions"
+reset; out="$(HOME="$T/home" STUB_CURL_FAIL=1 STUB_UNAME=Darwin CS_HIDE_CMDS="gh brew" runs bash "$APP/backup.sh")"; rc=$?
+[ $rc -ne 0 ] && has "$out" "could not be downloaded" && has "$out" "cli.github.com" && lacks "$out" "winget" && lacks "$out" "Git Bash"; check $? "backup.sh on Mac without gh/Homebrew and no internet: Mac instructions"
 reset; out="$(STUB_UNAME=Linux CS_OS_RELEASE="$T/rel-ubuntu" CS_HIDE_CMDS="gh sudo" runs bash "$APP/backup.sh")"
 has "$out" "could not be installed automatically" && lacks "$out" "winget"; check $? "backup.sh on Linux without gh/sudo: explains it"
 reset; out="$(STUB_UNAME=Darwin CS_HIDE_CMDS="git brew" runs bash "$APP/backup.sh")"

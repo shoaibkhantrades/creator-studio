@@ -76,7 +76,10 @@ To also save the app's own `backups/` folder: `./backup.sh --all`
 
 ## 1. Before you start (one time)
 
-Nothing is required first. The installer looks after Git and Node.js for you. It works best if you have **Homebrew** (https://brew.sh, the "App Store for the terminal"). Without Homebrew it still works for Git (macOS offers Apple's developer tools), but for Node.js it will ask you to install it from https://nodejs.org yourself.
+Nothing is required first. The installer installs Git and Node.js for you, with or without **Homebrew** (https://brew.sh):
+
+- **Git:** with Homebrew it runs `brew install git`. Without Homebrew, macOS opens a window to install Apple's developer tools (they include Git). Click **Install**; the installer waits and then carries on by itself.
+- **Node.js:** with Homebrew it runs `brew install node`. Without Homebrew, it downloads the official macOS installer from nodejs.org, checks that the file is not damaged, and installs it. macOS asks for **your Mac password** (the one you use to log in). Nothing appears on the screen while you type it. That is normal: type it and press Enter.
 
 You will use the **Terminal** app: press **Cmd + Space**, type `Terminal`, press Enter.
 
@@ -88,8 +91,8 @@ mkdir -p ~/CreatorStudio && cd ~/CreatorStudio
 ```
 2. Paste the install line from the top of this guide and press Enter.
 3. Wait. It checks Git and Node.js, downloads the app, and opens it in your browser.
-   - If a window asks to install **developer tools**, click **Install**, wait until it finishes, then run the install line again.
-   - If it says Node.js is missing and Homebrew is not installed: install the LTS version from https://nodejs.org (the macOS installer), then **close and reopen Terminal**, go back to the folder (`cd ~/CreatorStudio`) and run the install line again.
+   - If a window asks to install **developer tools**, click **Install** and wait. The installer continues by itself when it is done (this can take 5 to 15 minutes).
+   - If it asks for a **Password**, type your Mac login password (nothing shows while you type) and press Enter. This is for installing Node.js.
 4. Creator Studio opens at **http://localhost:4787**.
 
 **Where are the files?** In the folder where you ran the line (here `~/CreatorStudio`). If that folder already has other files, the installer makes a `creator-studio` subfolder inside it. When it finishes, it prints the exact folder. To see it in Finder: `open ~/CreatorStudio`.
@@ -119,7 +122,7 @@ You need a free GitHub account (https://github.com/signup). Your data goes to a 
 ```bash
 ./backup.sh
 ```
-2. First time only: it installs GitHub CLI with Homebrew if needed (no Homebrew? it tells you to install GitHub CLI from https://cli.github.com), then shows a short code and opens your browser. Paste the code, log in to your GitHub, and approve.
+2. First time only: it installs GitHub CLI if needed (with Homebrew if you have it; otherwise it downloads it from GitHub into `~/.local/bin`, no password needed), then shows a short code and opens your browser. Paste the code, log in to your GitHub, and approve.
 3. It creates a private repo named `creator-studio-data` and saves your data there.
 
 From then on, run `./backup.sh` whenever you want to save. If nothing changed, it says so and does nothing.
@@ -132,13 +135,14 @@ To also save the app's own `backups/` folder: `./backup.sh --all`
 |---|---|
 | A window asks to install developer tools | Click **Install**, wait until it finishes, then run the install line again. |
 | "Git is not installed" | Run `xcode-select --install` (or `brew install git`), then close and reopen Terminal and run the install line again. |
-| "Homebrew is not installed" (when Node.js is missing) | Install Node.js LTS from https://nodejs.org, **close and reopen Terminal**, run the install line again. Or install Homebrew from https://brew.sh first. |
+| "Node.js did not install correctly" or the password was refused | Check your internet, run the install line again and type your Mac login password carefully. If your Mac account is not an administrator, install Node.js LTS from https://nodejs.org yourself, **close and reopen Terminal**, then run the install line again. |
+| "Could not install Node.js automatically" | Install Node.js LTS from https://nodejs.org, **close and reopen Terminal**, run the install line again. |
 | "Node.js was not found" right after installing | Close Terminal and open it again, then retry. |
 | Double-click on the `.command` file: "permission denied" | Run `chmod +x "Start Creator Studio.command"` in the app folder. |
 | "cannot be opened because it is from an unidentified developer" | Right-click the file, choose **Open**, then **Open**. |
 | The browser did not open | Open http://localhost:4787 yourself. |
 | "Port 4787 is busy" | Creator Studio may already be running. Check your browser at http://localhost:4787. |
-| "GitHub CLI is missing and Homebrew is not available" | Install GitHub CLI from https://cli.github.com, close and reopen Terminal, run `./backup.sh` again. |
+| "GitHub CLI is missing and could not be downloaded automatically" | Install GitHub CLI from https://cli.github.com, close and reopen Terminal, run `./backup.sh` again. |
 | `./start.sh: Permission denied` | Run it as `bash start.sh` instead. |
 | Backup login did not finish | Run `./backup.sh` again. |
 | Sync stopped with a problem | Read the message, fix it, run `./backup.sh` again. Your data on this Mac is not lost. |

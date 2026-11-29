@@ -67,7 +67,7 @@ main() {
     if ! install_gh; then
       case "$CS_OS" in
         windows) fail "GitHub CLI is missing and winget is not available. $(hint_gh)" ;;
-        macos)   fail "GitHub CLI is missing and Homebrew is not available. $(hint_gh)" ;;
+        macos)   fail "GitHub CLI is missing and could not be downloaded automatically. $(hint_gh)" ;;
         *)       fail "GitHub CLI is missing and could not be installed automatically (it needs sudo or root, and a Debian/Ubuntu, Fedora or Arch type of Linux). $(hint_gh)" ;;
       esac
     fi
