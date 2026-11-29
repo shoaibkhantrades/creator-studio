@@ -79,5 +79,5 @@ r = sync(A, repo); check(r.code === 0, 'FIX: sync file with a Windows BOM is rea
 fs.writeFileSync(path.join(repo, 'creator-studio-sync.json'), '{"app":"creator-studio","ideas":[null,5,"x",{}],"documents":[null],"settings":[null]}');
 r = sync(A, repo); check(r.code === 0 && rows(A, 'select * from ideas').length === 2, 'junk rows are ignored, nothing deleted');
 
-fs.rmSync(tmp, { recursive: true, force: true });
+try { fs.rmSync(tmp, { recursive: true, force: true }); } catch (e) {}
 console.log('\n' + pass + ' passed, ' + bad + ' failed'); process.exitCode = bad ? 1 : 0;

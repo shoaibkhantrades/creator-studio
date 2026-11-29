@@ -3,6 +3,7 @@
 # Nothing real is contacted. Run from the app folder:  bash tests/test-scripts.sh
 APP="$(cd "$(dirname "$0")/.." && pwd)"
 T="$(mktemp -d)"; trap 'rm -rf "$T"' EXIT
+if command -v cygpath >/dev/null 2>&1; then APPW="$(cygpath -m "$APP")"; TW="$(cygpath -m "$T")"; else APPW="$APP"; TW="$T"; fi
 pass=0; bad=0
 check() { if [ "$1" = 0 ]; then pass=$((pass+1)); echo "  PASS  $2"; else bad=$((bad+1)); echo "  FAIL  $2"; fi; }
 ok_if() { local d="$1"; shift; if "$@" >/dev/null 2>&1; then check 0 "$d"; else check 1 "$d"; fi; }
@@ -63,9 +64,9 @@ mkpc() { rm -rf "$T/$1" "$T/h$1"; mkdir -p "$T/h$1"; ( cd "$APP" && tar cf - --e
 bk() { local pc=$1 port=$2; shift 2; ( cd "$T/$pc" && HOME="$T/h$pc" CS_PORT=$port bash backup.sh "$@" 2>&1 ); }
 dbq() { node --disable-warning=ExperimentalWarning -e "const {DatabaseSync}=require('node:sqlite');const d=new DatabaseSync(process.argv[1],{readOnly:true});for(const r of d.prepare(process.argv[2]).all())console.log(Object.values(r).join('|'))" "$1" "$2"; }
 mkidea() { node --disable-warning=ExperimentalWarning -e "
-const {DatabaseSync}=require('node:sqlite');const fs=require('fs');fs.mkdirSync('$T/$1/data',{recursive:true});
-const d=new DatabaseSync('$T/$1/data/creator-studio.db');
-d.exec(fs.readFileSync('$APP/server.js','utf8').match(/const MIGRATIONS = \[\s*\`([\s\S]*?)\`\s*\];/)[1]);
+const {DatabaseSync}=require('node:sqlite');const fs=require('fs');fs.mkdirSync('$TW/$1/data',{recursive:true});
+const d=new DatabaseSync('$TW/$1/data/creator-studio.db');
+d.exec(fs.readFileSync('$APPW/server.js','utf8').match(/const MIGRATIONS = \[\s*\`([\s\S]*?)\`\s*\];/)[1]);
 const n=new Date().toISOString();const r=d.prepare('insert into ideas(title,created_at,updated_at) values(?,?,?)').run('$2',n,n);
 d.prepare('insert into documents(idea_id,type,title,content,created_at,updated_at) values(?,?,?,?,?,?)').run(Number(r.lastInsertRowid),'Script','Script','<p>$2 text</p>',n,n);d.exec('PRAGMA user_version=1');"; }
 mkpc p1; mkpc p2; mkidea p1 "Idea one"; sleep 0.05; mkidea p2 "Idea two"
@@ -97,6 +98,7 @@ mv "$T/gh/data.off" "$T/gh/data.git"
 # --- FIX: crash left a damaged file in the working copy ---
 : > "$T/hp3/.creator-studio-backup/creator-studio-sync.json"
 out=$(bk p3 4843); echo "$out" | grep -q "PROBLEM"; [ $? -ne 0 ]; check $? "FIX: damaged leftover file in the backup folder heals itself"
+export GIT_SSH_COMMAND="ssh -o BatchMode=yes -o StrictHostKeyChecking=no -o UserKnownHostsFile=/dev/null"; unset SSH_ASKPASS
 # --- FIX: gh set to ssh protocol ---
 git -C "$T/hp3/.creator-studio-backup" remote set-url origin git@github.com:tester/creator-studio-data.git
 out=$(bk p3 4843); echo "$out" | grep -q "points to"; [ $? -ne 0 ]; check $? "FIX: ssh-style origin URL is accepted"
