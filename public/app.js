@@ -33,7 +33,7 @@ function clock() { return new Date().toLocaleTimeString('en-GB', { hour: '2-digi
 function fmtSize(b) { return b < 1024 ? b + ' B' : b < 1048576 ? (b / 1024).toFixed(1) + ' KB' : (b / 1048576).toFixed(1) + ' MB'; }
 function stageCls(s) { var i = STAGES.indexOf(s); return i <= 1 ? 'st-early' : s === 'Ready' ? 'st-ready' : s === 'Published' ? 'st-pub' : 'st-work'; }
 function stageBadge(s) { return '<span class="badge ' + stageCls(s) + '"><i class="dot"></i>' + esc(s) + '</span>'; }
-function prBadge(p) { return '<span class="badge pr-' + p + '">' + esc(p) + ' priority</span>'; }
+function prBadge(p) { return '<span class="badge pr-' + esc(p) + '">' + esc(p) + ' priority</span>'; }
 function done(i) { return CHECK.filter(function (c) { return i.checklist && i.checklist[c[0]]; }).length; }
 function progress(i) { var n = done(i); return '<div class="prog" title="Checklist: ' + n + ' of 10 done"><div class="bar"><i style="width:' + n * 10 + '%"></i></div>' + n + '/10</div>'; }
 function prRank(p) { return PRIORITIES.indexOf(p); }
@@ -66,7 +66,11 @@ function flushSaves(keepalive) {
   ks.forEach(function (k) { var p = pending[k]; clearTimeout(p.t); delete pending[k]; all.push(p.fn(keepalive)); });
   return Promise.all(all).catch(function () {});
 }
-window.addEventListener('beforeunload', function () { flushSaves(true); });
+window.addEventListener('beforeunload', function (e) {
+  // A very long document cannot be sent while the tab closes, so ask before leaving with unsaved text.
+  if (pending['doc-body'] && editor && editor.getHTML().length >= 60000) { e.preventDefault(); e.returnValue = ''; }
+  flushSaves(true);
+});
 
 // ---------- Toasts ----------
 function toast(msg, opt) {
@@ -413,8 +417,8 @@ function viewIdea(id) {
       var docs = idea.documents || [];
       var quick = '<div class="quick" style="margin-top:' + (docs.length ? '14px' : '0') + '">' + DOC_TYPES.map(function (t) { return '<button class="btn ghost sm" type="button" data-nd="' + esc(t) + '">+ ' + esc(t === 'Custom' ? 'Custom document' : t) + '</button>'; }).join('') + '</div>';
       $('#w-docs').innerHTML = (docs.length ? '<div class="docs">' + docs.map(function (d) {
-        var mins = Math.max(1, Math.round(d.word_count / (d.type === 'Script' ? 150 : 200)));
-        return '<a class="doc" href="#/doc/' + d.id + '"><span class="k">' + esc(d.type) + '</span><b>' + esc(d.title) + '</b><small>' + d.word_count + ' words' + (d.word_count ? ' \u00b7 ~' + mins + ' min ' + (d.type === 'Script' ? 'spoken' : 'read') : '') + '</small><small>Edited ' + esc(fmtTime(d.updated_at)) + '</small></a>';
+        var mins = Math.max(1, Math.round((Number(d.word_count) || 0) / (d.type === 'Script' ? 150 : 200)));
+        return '<a class="doc" href="#/doc/' + d.id + '"><span class="k">' + esc(d.type) + '</span><b>' + esc(d.title) + '</b><small>' + (Number(d.word_count) || 0) + ' words' + (d.word_count ? ' \u00b7 ~' + mins + ' min ' + (d.type === 'Script' ? 'spoken' : 'read') : '') + '</small><small>Edited ' + esc(fmtTime(d.updated_at)) + '</small></a>';
       }).join('') + '</div>' : '<div class="empty sm" style="margin-bottom:14px">No documents yet. Start with Research or Script below.</div>') + quick;
       $$('[data-nd]').forEach(function (b) { b.onclick = function () { newDoc(id, b.dataset.nd); }; });
     }
@@ -459,6 +463,7 @@ function viewDoc(id) {
       '<div class="rte" id="d-body" data-ph="Start writing\u2026 Tip: type # and a space for a heading, - for a list, [] for a to-do." aria-label="Document text" role="textbox" aria-multiline="true"></div>' +
       '<div style="border-top:1px solid var(--line);padding-top:16px;margin-top:20px;display:flex;justify-content:space-between;align-items:center;gap:12px;flex-wrap:wrap"><span class="hint" style="text-align:left">Saves automatically. Press <kbd>Ctrl</kbd>+<kbd>S</kbd> to save right now.</span><button class="btn danger sm" type="button" id="d-del">Delete this document</button></div></div></div>';
     var $save = $('#d-save');
+    var tag = doc.content_tag, running = null; // tag = fingerprint of the text we last loaded/saved
     function stats() {
       var w = editor.words();
       $('#d-words').textContent = w.toLocaleString('en-GB');
@@ -466,9 +471,18 @@ function viewDoc(id) {
       $('#d-time').textContent = !w ? '' : isScript ? '~' + sm + ' min spoken \u00b7 ~' + rm + ' min read' : '~' + rm + ' min read';
     }
     function saveBody(keepalive) {
-      $save.textContent = 'Saving\u2026';
-      return api('PATCH', '/api/documents/' + id, { content: editor.getHTML(), word_count: editor.words() }, { keepalive: keepalive && editor.getHTML().length < 60000 })
-        .then(function () { $save.textContent = 'Saved \u2713 ' + clock(); }).catch(function (e) { $save.textContent = 'Not saved'; fail(e); });
+      // One save at a time, so each save carries the fingerprint returned by the previous one.
+      function go() {
+        $save.textContent = 'Saving\u2026';
+        var html = editor.getHTML();
+        return api('PATCH', '/api/documents/' + id, { content: html, word_count: editor.words(), base_tag: tag }, { keepalive: keepalive && html.length < 60000 })
+          .then(function (r) { if (r && r.content_tag) tag = r.content_tag; $save.textContent = 'Saved \u2713 ' + clock(); }).catch(function (e) { $save.textContent = 'Not saved'; fail(e); });
+      }
+      var p = running ? running.then(go, go) : go();
+      running = p;
+      var clear = function () { if (running === p) running = null; };
+      p.then(clear, clear);
+      return p;
     }
     editor = RichEditor.create({
       el: $('#d-body'), toolbar: $('#d-tb'), html: doc.content,

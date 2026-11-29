@@ -4,3 +4,12 @@ backups/
 _old_files_*/
 node_modules/
 *.log
+# Personal data must never reach this public repo, even if a copy lands in this folder
+*.db
+*.db-journal
+*.sqlite
+*.sqlite3
+creator-studio-export*.json
+creator-studio-sync.json
+conflicts/
+.env

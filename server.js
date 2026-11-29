@@ -4,6 +4,7 @@ const http = require('http');
 const fs = require('fs');
 const path = require('path');
 const { exec } = require('child_process');
+const crypto = require('crypto');
 
 const PORT = Number(process.env.CS_PORT) || 4787;
 const HOST = '127.0.0.1';
@@ -14,6 +15,7 @@ const BACKUP_DIR = process.env.CS_BACKUPS || path.join(ROOT, 'backups');
 const PUBLIC_DIR = path.join(ROOT, 'public');
 const DB_FILE = path.join(DATA_DIR, 'creator-studio.db');
 const KEEP_AUTO_BACKUPS = 30;
+const MAX_DOC_CHARS = 10 * 1024 * 1024;
 const OPEN_BROWSER = process.argv.includes('--open');
 const URL_LOCAL = 'http://localhost:' + PORT;
 
@@ -163,6 +165,9 @@ function ideaOut(r) {
 function getIdea(id) { return ideaOut(db.prepare('SELECT * FROM ideas WHERE id = ?').get(id)); }
 function isDate(s) { return typeof s === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(s); }
 function cleanText(s, max) { return String(s == null ? '' : s).slice(0, max); }
+// Short fingerprint of a document's text. The editor sends the one it loaded; if the text changed meanwhile
+// (a sync, another tab, a restore) the save is refused instead of silently overwriting newer text.
+function contentTag(s) { return crypto.createHash('sha1').update(String(s == null ? '' : s)).digest('hex').slice(0, 16); }
 
 function updateIdea(id, body) {
   const cur = getIdea(id);
@@ -196,15 +201,17 @@ function readBody(req) {
   return new Promise((resolve, reject) => {
     let size = 0; const chunks = [];
     req.on('data', c => { size += c.length; if (size > 25 * 1024 * 1024) { reject(httpError(413, 'Too large')); req.destroy(); } else chunks.push(c); });
-    req.on('end', () => { if (!chunks.length) return resolve({}); try { resolve(JSON.parse(Buffer.concat(chunks).toString('utf8'))); } catch (e) { reject(httpError(400, 'Bad JSON')); } });
+    req.on('end', () => { if (!chunks.length) return resolve({}); try { const j = JSON.parse(Buffer.concat(chunks).toString('utf8')); resolve(j && typeof j === 'object' && !Array.isArray(j) ? j : {}); } catch (e) { reject(httpError(400, 'Bad JSON')); } });
     req.on('error', reject);
   });
 }
 const MIME = { '.html': 'text/html; charset=utf-8', '.css': 'text/css; charset=utf-8', '.js': 'text/javascript; charset=utf-8', '.svg': 'image/svg+xml', '.png': 'image/png', '.ico': 'image/x-icon', '.json': 'application/json' };
 function serveStatic(req, res, pathname) {
   let p = pathname === '/' ? '/index.html' : pathname;
-  const file = path.normalize(path.join(PUBLIC_DIR, decodeURIComponent(p)));
-  if (!file.startsWith(PUBLIC_DIR)) return send(res, 403, { error: 'Forbidden' });
+  let decoded;
+  try { decoded = decodeURIComponent(p); } catch (e) { return send(res, 400, { error: 'Bad address' }); }
+  const file = path.normalize(path.join(PUBLIC_DIR, decoded));
+  if (file !== PUBLIC_DIR && !file.startsWith(PUBLIC_DIR + path.sep)) return send(res, 403, { error: 'Forbidden' });
   fs.readFile(file, (err, buf) => {
     if (err) { // unknown path -> app shell
       return fs.readFile(path.join(PUBLIC_DIR, 'index.html'), (e2, b2) => e2 ? send(res, 404, 'Not found', { 'Content-Type': 'text/plain' }) : send(res, 200, b2, { 'Content-Type': MIME['.html'] }));
@@ -269,13 +276,19 @@ async function api(req, res, url) {
     if (!doc) throw httpError(404, 'Document not found');
     if (m === 'GET') {
       const idea = db.prepare('SELECT id, title, stage FROM ideas WHERE id = ?').get(doc.idea_id);
-      return send(res, 200, Object.assign(doc, { idea }));
+      return send(res, 200, Object.assign(doc, { idea, content_tag: contentTag(doc.content) }));
     }
     if (m === 'PATCH' || m === 'POST') {
       const b = await readBody(req);
       const set = {};
       if ('title' in b) { const t = cleanText(b.title, 200).trim(); if (t) set.title = t; }
-      if ('content' in b) set.content = cleanText(b.content, 10 * 1024 * 1024);
+      if ('content' in b) {
+        // Only real text may replace the document. null/numbers are ignored, and too-long text is refused (never cut).
+        if (typeof b.content !== 'string') throw httpError(400, 'Document text must be text');
+        if (b.content.length > MAX_DOC_CHARS) throw httpError(413, 'This document is too long to save (over 10 million characters). Split it into two documents.');
+        if (typeof b.base_tag === 'string' && b.base_tag !== contentTag(doc.content)) throw httpError(409, 'This document was changed somewhere else (for example by a sync or another tab). Your latest typing was NOT saved, so the newer text is safe. Copy what you typed, then reload the page.');
+        set.content = b.content;
+      }
       if ('word_count' in b) set.word_count = Math.max(0, parseInt(b.word_count, 10) || 0);
       const keys = Object.keys(set);
       if (keys.length) {
@@ -284,7 +297,7 @@ async function api(req, res, url) {
         db.prepare('UPDATE documents SET ' + all.map(k => k + ' = ?').join(', ') + ' WHERE id = ?').run(...all.map(k => set[k]), id);
         db.prepare('UPDATE ideas SET updated_at = ? WHERE id = ?').run(set.updated_at, doc.idea_id);
       }
-      return send(res, 200, { ok: true, updated_at: set.updated_at || doc.updated_at });
+      return send(res, 200, { ok: true, updated_at: set.updated_at || doc.updated_at, content_tag: contentTag('content' in set ? set.content : doc.content) });
     }
     if (m === 'DELETE') {
       // Keep a safety copy before removing a document

@@ -26,7 +26,7 @@ trap cleanup EXIT
 find_gh() {
   command -v gh >/dev/null 2>&1 && return 0
   local d
-  for d in "/c/Program Files/GitHub CLI" "$(cygpath -u "${PROGRAMFILES:-C:\\Program Files}" 2>/dev/null)/GitHub CLI"; do
+  for d in "/c/Program Files/GitHub CLI" "$(cygpath -u "${PROGRAMFILES:-C:\\Program Files}" 2>/dev/null)/GitHub CLI" "$(cygpath -u "${LOCALAPPDATA:-}" 2>/dev/null)/Programs/GitHub CLI"; do
     [ -d "$d" ] && PATH="$d:$PATH"
   done
   export PATH; hash -r
@@ -88,7 +88,10 @@ main() {
   fi
   expected="https://github.com/$FULL"
   actual="$(git -C "$WORK_DIR" config --get remote.origin.url 2>/dev/null | sed 's/\.git$//')"
-  [ "$actual" = "$expected" ] || fail "The backup folder points to '$actual', not your private repo. Delete $WORK_DIR and run again."
+  case "$actual" in
+    "$expected"|"git@github.com:$FULL"|"ssh://git@github.com/$FULL") ;;
+    *) fail "The backup folder points to '$actual', not your private repo. Delete $WORK_DIR and run again." ;;
+  esac
   git -C "$WORK_DIR" config user.name  >/dev/null 2>&1 || git -C "$WORK_DIR" config user.name  "$GH_USER"
   git -C "$WORK_DIR" config user.email >/dev/null 2>&1 || git -C "$WORK_DIR" config user.email "$GH_USER@users.noreply.github.com"
 
@@ -109,12 +112,17 @@ main() {
   say "Syncing your data with GitHub..."
   local attempt
   for attempt in 1 2 3; do
-    git -C "$WORK_DIR" fetch -q origin 2>/dev/null
+    git -C "$WORK_DIR" fetch -q origin >/dev/null 2>&1 \
+      || fail "Could not reach GitHub (no internet, or your login expired). Nothing was changed. Check your connection and run ./backup.sh again."
     if git -C "$WORK_DIR" rev-parse -q --verify origin/main >/dev/null 2>&1; then
-      git -C "$WORK_DIR" checkout -q -B main origin/main >/dev/null 2>&1 || git -C "$WORK_DIR" reset -q --hard origin/main
+      # -f: this folder only holds copies, so drop any half-written file left by an earlier crash
+      git -C "$WORK_DIR" checkout -q -f -B main origin/main >/dev/null 2>&1 || git -C "$WORK_DIR" reset -q --hard origin/main
+    elif git -C "$WORK_DIR" rev-parse -q --verify HEAD >/dev/null 2>&1; then
+      git -C "$WORK_DIR" reset -q --hard HEAD >/dev/null 2>&1
     fi
     node --disable-warning=ExperimentalWarning "$APP_DIR/tools/sync.js" "$WORK_DIR" || fail "Sync stopped. Your PC's data was not lost. Fix the problem above and run ./backup.sh again."
     printf '*.db binary\n*.json -text\n' > "$WORK_DIR/.gitattributes"
+    printf '*.tmp\n' > "$WORK_DIR/.gitignore"
     if [ "$WITH_ALL" -eq 1 ] && [ -d "$SRC_BACKUPS" ]; then
       mkdir -p "$WORK_DIR/backups"
       for f in "$SRC_BACKUPS"/*.db; do [ -f "$f" ] && cp -n "$f" "$WORK_DIR/backups/" 2>/dev/null; done
@@ -122,18 +130,23 @@ main() {
       ls -1 "$WORK_DIR"/backups/*.db 2>/dev/null | sort -r | tail -n +11 | while read -r old; do rm -f "$old"; done
     fi
     git -C "$WORK_DIR" add -A
-    if git -C "$WORK_DIR" diff --cached --quiet; then
+    # A commit that was never uploaded (for example the very first push failed) must still be pushed
+    unpushed=0
+    if ! git -C "$WORK_DIR" rev-parse -q --verify origin/main >/dev/null 2>&1 && git -C "$WORK_DIR" rev-parse -q --verify HEAD >/dev/null 2>&1; then unpushed=1; fi
+    if git -C "$WORK_DIR" diff --cached --quiet && [ "$unpushed" -eq 0 ]; then
       ok "GitHub already has everything"
       break
     fi
-    git -C "$WORK_DIR" commit -q -m "Sync $(date '+%Y-%m-%d %H:%M')" || fail "Could not save the sync commit."
+    if ! git -C "$WORK_DIR" diff --cached --quiet; then
+      git -C "$WORK_DIR" commit -q -m "Sync $(date '+%Y-%m-%d %H:%M')" || fail "Could not save the sync commit."
+    fi
     git -C "$WORK_DIR" branch -M main >/dev/null 2>&1
     if git -C "$WORK_DIR" push -q -u origin main 2>/dev/null; then
       ok "Saved to GitHub"
       break
     fi
     [ "$attempt" -eq 3 ] && fail "Could not upload to GitHub. Check your internet and run ./backup.sh again."
-    echo "    Another PC saved at the same time; merging again..."
+    echo "    Upload did not work (another PC may have saved at the same moment); trying again..."
   done
 
   echo

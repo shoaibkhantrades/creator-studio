@@ -88,6 +88,33 @@ async function main() {
   r = await rawGet('/..%2fserver.js'); check(r.status === 403 && !r.text.includes('DatabaseSync'), 'path traversal blocked');
   r = await rawGet('/../server.js'); check(!r.text.includes('DatabaseSync'), 'server.js not exposed');
   r = await rawGet('/api/health', 'evil.com:80'); check(r.status === 403, 'wrong Host header blocked');
+
+  // ---- regression tests for the review fixes ----
+  const good = '<p>precious text</p>';
+  await call('PATCH', '/api/documents/' + D1, { content: good, word_count: 2 });
+  r = await call('PATCH', '/api/documents/' + D1, { content: null });
+  check(r.status === 400, 'FIX data-loss: content:null is refused');
+  r = await call('GET', '/api/documents/' + D1);
+  check(r.data.content === good, 'FIX data-loss: document text survived content:null');
+  const tag0 = r.data.content_tag;
+  check(typeof tag0 === 'string' && tag0.length > 8, 'document GET returns content_tag');
+  r = await call('PATCH', '/api/documents/' + D1, { content: '<p>newer text from a sync</p>', word_count: 4 });
+  check(r.status === 200 && r.data.content_tag && r.data.content_tag !== tag0, 'normal save works and returns a new content_tag');
+  r = await call('PATCH', '/api/documents/' + D1, { content: '<p>STALE editor text</p>', base_tag: tag0 });
+  check(r.status === 409, 'FIX stale editor: save based on old text is refused (409)');
+  r = await call('GET', '/api/documents/' + D1);
+  check(r.data.content === '<p>newer text from a sync</p>', 'FIX stale editor: newer text was NOT overwritten');
+  r = await call('PATCH', '/api/documents/' + D1, { content: '<p>edit 2</p>', base_tag: r.data.content_tag });
+  check(r.status === 200, 'save with the current content_tag is accepted');
+  r = await call('PATCH', '/api/documents/' + D1, { title: 'renamed' , base_tag: 'ignored-for-title-only'});
+  check(r.status === 200, 'renaming a document is not blocked by base_tag');
+  const keep = (await call('GET', '/api/documents/' + D1)).data.content;
+  r = await call('PATCH', '/api/documents/' + D1, { content: 'x'.repeat(10 * 1024 * 1024 + 1) });
+  check(r.status === 413, 'FIX silent truncation: over-long text is refused (413), not cut');
+  check((await call('GET', '/api/documents/' + D1)).data.content === keep, 'over-long save left the stored text untouched');
+  r = await fetch(BASE + '/api/ideas/' + A, { method: 'PATCH', headers: { 'X-Creator-Studio': '1', 'Content-Type': 'application/json' }, body: 'null' });
+  check(r.status === 200, 'FIX: JSON null body no longer crashes (was 500)');
+  r = await rawGet('/%E0%A4%A'); check(r.status === 400, 'FIX: malformed % in URL gives 400 (was 500)');
 }
 
 main().catch(e => { bad++; console.log('  ERROR ', e); console.log(serverLog); }).finally(async () => {

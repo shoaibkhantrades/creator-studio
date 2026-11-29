@@ -3,6 +3,7 @@
 // Usage: node --disable-warning=ExperimentalWarning tools/sync.js <backup-folder>
 const fs = require('fs');
 const path = require('path');
+const crypto = require('crypto');
 
 function fail(msg) { console.error('\n    PROBLEM: ' + msg + '\n'); process.exit(1); }
 
@@ -15,7 +16,7 @@ const DATA_DIR = process.env.CS_DATA || path.join(ROOT, 'data');
 const BACKUP_DIR = process.env.CS_BACKUPS || path.join(ROOT, 'backups');
 const DB_FILE = path.join(DATA_DIR, 'creator-studio.db');
 const SYNC_FILE = 'creator-studio-sync.json';
-const VOLATILE_SETTINGS = ['last_backup_at', 'last_auto_backup_day'];
+const VOLATILE_SETTINGS = ['last_backup_at', 'last_auto_backup_day', 'last_sync_at'];
 
 const repoDir = process.argv[2];
 if (!repoDir || !fs.existsSync(repoDir)) fail('Backup folder not found.');
@@ -25,9 +26,9 @@ if (!fs.existsSync(DB_FILE)) fail('Your Creator Studio database was not found. S
 const syncPath = path.join(repoDir, SYNC_FILE);
 let cloud = { ideas: [], documents: [], settings: [] };
 if (fs.existsSync(syncPath)) {
-  try { cloud = JSON.parse(fs.readFileSync(syncPath, 'utf8')); }
-  catch (e) { fail('The saved data on GitHub (' + SYNC_FILE + ') is damaged. Nothing was changed.'); }
-  if (cloud.app !== 'creator-studio') fail('The file ' + SYNC_FILE + ' on GitHub is not a Creator Studio file. Nothing was changed.');
+  try { cloud = JSON.parse(fs.readFileSync(syncPath, 'utf8').replace(/^\uFEFF/, '')); } // a Windows editor may add a BOM
+  catch (e) { fail('The saved data on GitHub (' + SYNC_FILE + ') is damaged. Nothing was changed. To fix: open your private creator-studio-data repo on GitHub, open this file, click History, restore the last good version, then run ./backup.sh again.'); }
+  if (!cloud || typeof cloud !== 'object' || cloud.app !== 'creator-studio') fail('The file ' + SYNC_FILE + ' on GitHub is not a Creator Studio file. Nothing was changed.');
 }
 cloud.ideas = Array.isArray(cloud.ideas) ? cloud.ideas : [];
 cloud.documents = Array.isArray(cloud.documents) ? cloud.documents : [];
@@ -85,6 +86,28 @@ const cloudSettingKeys = new Set(cloud.settings.map(s => s && s.key));
 const localSettings = db.prepare('SELECT * FROM settings').all();
 const localSettingKeys = new Set(localSettings.map(s => s.key));
 const addSettings = cloud.settings.filter(s => s && s.key && !localSettingKeys.has(s.key) && !VOLATILE_SETTINGS.includes(s.key));
+
+// ---- items edited on BOTH PCs: newest wins (as before), but the older copy is kept in conflicts/ so nothing is lost silently ----
+const lastSyncRow = db.prepare("SELECT value FROM settings WHERE key = 'last_sync_at'").get();
+const lastSync = lastSyncRow ? String(lastSyncRow.value) : '';
+const SKIP_CMP = ['id', 'idea_id', 'created_at', 'updated_at'];
+const differs = (a, b, colList) => colList.some(c => !SKIP_CMP.includes(c) && b[c] !== undefined && String(a[c] == null ? '' : a[c]) !== String(b[c] == null ? '' : b[c]));
+const conflicts = [];
+function noteConflict(type, keptSide, loser, kept) {
+  conflicts.push({ type, kept_version_from: keptSide, kept_updated_at: kept.updated_at, older_copy: loser });
+}
+updIdeas.forEach(([l, c]) => { if (String(l.updated_at) > lastSync && differs(l, c, ideaCols)) noteConflict('idea', 'GitHub', l, c); });
+updDocs.forEach(([l, c]) => { if (String(l.updated_at) > lastSync && differs(l, c, docCols)) noteConflict('document', 'GitHub', l, c); });
+cloud.ideas.forEach(c => {
+  if (!c || !c.created_at) return;
+  const l = localIdeaByKey.get(c.created_at);
+  if (l && String(l.updated_at) > String(c.updated_at || '') && String(c.updated_at || '') > lastSync && differs(l, c, ideaCols)) noteConflict('idea', 'this PC', c, l);
+});
+cloud.documents.forEach(c => {
+  if (!c || !c.created_at || !c.idea_created_at) return;
+  const l = localDocByKey.get(docKey(c.idea_created_at, c));
+  if (l && String(l.updated_at) > String(c.updated_at || '') && String(c.updated_at || '') > lastSync && differs(l, c, docCols)) noteConflict('document', 'this PC', c, l);
+});
 
 const changes = addIdeas.length + updIdeas.length + addDocs.length + updDocs.length + addSettings.length;
 
@@ -145,7 +168,24 @@ const out = {
 };
 db.close();
 const text = JSON.stringify(out, null, 1) + '\n';
-if (!fs.existsSync(syncPath) || fs.readFileSync(syncPath, 'utf8') !== text) fs.writeFileSync(syncPath, text);
+if (!fs.existsSync(syncPath) || fs.readFileSync(syncPath, 'utf8') !== text) {
+  fs.writeFileSync(syncPath + '.tmp', text); // write a temp file first so a crash can never leave a half-written sync file
+  fs.renameSync(syncPath + '.tmp', syncPath);
+}
+if (conflicts.length) {
+  try {
+    const body = JSON.stringify({ app: 'creator-studio', note: 'Edited on both PCs. The newest edit was kept; these are the OLDER copies.', conflicts }, null, 1) + '\n';
+    const name = 'conflict_' + crypto.createHash('sha1').update(body).digest('hex').slice(0, 10) + '.json'; // same conflict => same file name
+    fs.mkdirSync(path.join(repoDir, 'conflicts'), { recursive: true });
+    fs.writeFileSync(path.join(repoDir, 'conflicts', name), body);
+    console.log('    WARNING: ' + conflicts.length + ' item(s) were edited on both PCs. The newest edit was kept. The older copies are saved in conflicts/' + name + ' (in your private GitHub repo).');
+  } catch (e) { console.log('    WARNING: ' + conflicts.length + ' item(s) were edited on both PCs; could not save the older copies (' + e.message + '). Your safety copy in backups/ still has them.'); }
+}
+try {
+  const d2 = new DatabaseSync(DB_FILE); d2.exec('PRAGMA busy_timeout = 8000');
+  d2.prepare("INSERT INTO settings(key, value) VALUES('last_sync_at', ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value").run(new Date().toISOString());
+  d2.close();
+} catch (e) { /* not important: only used to spot edits made on both PCs */ }
 
 console.log('    From GitHub into this PC: ' + addIdeas.length + ' new ideas, ' + addDocs.length + ' new documents, ' + (updIdeas.length + updDocs.length) + ' updated');
 console.log('    From this PC into GitHub: ' + localOnlyIdeas + ' new ideas, ' + localOnlyDocs + ' new documents (plus any edits)');

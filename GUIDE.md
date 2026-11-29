@@ -59,7 +59,7 @@ To also save the app's own `backups/` folder: `./backup.sh --all`
 5. If Creator Studio is open in your browser, refresh the page.
 
 **What to know:**
-- **Nothing is deleted.** The two sides are merged. If the same idea or document was edited on both PCs, the most recent edit wins.
+- **Nothing is deleted.** The two sides are merged. If the same idea or document was edited on both PCs, the most recent edit wins. The older copy is not thrown away: it is saved in a `conflicts/` folder in your private data repo, and the sync tells you when that happens.
 - Before changing anything, it saves a safety copy of this PC's data in the `backups/` folder (named `..._before-sync.db`).
 - Ideas can only be archived in Creator Studio, so they always stay. A **document you delete** on one PC comes back from the other PC at the next sync.
 - Run `./backup.sh` on PC 1 before switching to PC 2, and again when you finish on PC 2, so each PC has the latest.

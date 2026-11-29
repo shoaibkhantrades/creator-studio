@@ -74,7 +74,7 @@ main() {
 
   # Where to install: the folder you are standing in
   if [ -z "$APP_DIR" ]; then
-    if [ -f "$START_DIR/server.js" ] && [ -d "$START_DIR/.git" ]; then
+    if [ -f "$START_DIR/server.js" ] && [ -d "$START_DIR/.git" ] && grep -q '"name": *"creator-studio"' "$START_DIR/package.json" 2>/dev/null; then
       APP_DIR="$START_DIR"                      # already inside Creator Studio: update it
     elif [ -z "$(ls -A "$START_DIR" 2>/dev/null)" ]; then
       APP_DIR="$START_DIR"                      # empty folder: install right here
