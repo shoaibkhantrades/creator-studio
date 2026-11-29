@@ -133,7 +133,8 @@ To also save the app's own `backups/` folder: `./backup.sh --all`
 
 | Problem | What to do |
 |---|---|
-| A window asks to install developer tools | Click **Install**, wait until it finishes, then run the install line again. |
+| A window asks to install developer tools | Click **Install** and wait. The installer continues by itself when it is done. If it says it stopped waiting (after 30 minutes), run the install line again when the install has finished. |
+| You want to use the `gh` command yourself in Terminal | `./backup.sh` finds it by itself. If you installed it without Homebrew it is in `~/.local/bin`; run it as `~/.local/bin/gh`. |
 | "Git is not installed" | Run `xcode-select --install` (or `brew install git`), then close and reopen Terminal and run the install line again. |
 | "Node.js did not install correctly" or the password was refused | Check your internet, run the install line again and type your Mac login password carefully. If your Mac account is not an administrator, install Node.js LTS from https://nodejs.org yourself, **close and reopen Terminal**, then run the install line again. |
 | "Could not install Node.js automatically" | Install Node.js LTS from https://nodejs.org, **close and reopen Terminal**, run the install line again. |
