@@ -204,7 +204,9 @@ for f in install.sh start.sh backup.sh save-to-github.sh tools/os.sh "Start Crea
   [ "$(head -c 2 "$APP/$f")" = '#!' ]; check $? "starts with #! : $f"
   ! grep -q "$(printf '\r')" "$APP/$f"; check $? "no Windows line endings (CRLF): $f"
 done
-if awk 'BEGIN{bad=0} !/\r$/{bad=1} END{exit bad}' "$APP/Start Creator Studio.bat"; then check 0 ".bat keeps its Windows line endings (CRLF)"; else check 1 ".bat keeps its Windows line endings (CRLF)"; fi
+# count raw bytes (awk on Git Bash reads in text mode and hides the \r, so it always looked like LF)
+bat="$APP/Start Creator Studio.bat"; bat_cr=$(( $(tr -cd '\r' < "$bat" | wc -c) )); bat_lf=$(( $(tr -cd '\n' < "$bat" | wc -c) ))
+[ "$bat_lf" -gt 0 ] && [ "$bat_cr" -eq "$bat_lf" ]; check $? ".bat keeps its Windows line endings (CRLF)"
 grep -q '^\*\.command text eol=lf' "$APP/.gitattributes" && grep -q '^\*\.sh *text eol=lf' "$APP/.gitattributes"; check $? ".gitattributes keeps .sh and .command as LF"
 a="$(sed -n '/^# >>> CS-OS-HELPERS/,/^# <<< CS-OS-HELPERS/p' "$APP/install.sh")"; b="$(sed -n '/^# >>> CS-OS-HELPERS/,/^# <<< CS-OS-HELPERS/p' "$APP/tools/os.sh")"
 [ -n "$a" ] && [ "$a" = "$b" ]; check $? "helper block in install.sh is identical to tools/os.sh"
