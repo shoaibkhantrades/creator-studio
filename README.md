@@ -26,15 +26,17 @@ Running the line again later simply updates the app and opens it. Your data is n
 
 📖 **New here? Read the step-by-step [User Guide](GUIDE.md).**
 
-## 💾 Back up your data to your own private GitHub
+## 💾 Back up and sync your data with your own private GitHub
 
 From inside the app folder:
 
 ```bash
-./backup.sh          # saves a JSON export of your ideas, documents and settings
-./backup.sh --all    # also saves the app's backups/ folder
+./backup.sh          # merge your GitHub data into this PC, then save everything to GitHub
+./backup.sh --all    # also copy the app's backups/ folder to GitHub
 ```
 
-The first time, it installs the GitHub CLI if needed, opens your browser so you can log in to **your own** GitHub account, and creates a **private** repo called `creator-studio-data` there. After that, the same command saves your latest data in one step (and does nothing if nothing changed).
+The first time, it installs the GitHub CLI if needed, opens your browser so you can log in to **your own** GitHub account, and creates a **private** repo called `creator-studio-data` there. After that, the same command works every time.
+
+**Using a second PC?** Install Creator Studio there (Quick Install above), then run `./backup.sh` and log in to the same GitHub account. Your saved data comes into the new PC, and anything already on the new PC goes up to GitHub. **Nothing is deleted on either side.**
 
 Your data goes only to your own private repo. Nobody else, including the app's author, can see it.
