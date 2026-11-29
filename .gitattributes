@@ -1,0 +1,3 @@
+# Keep scripts working on Windows: Git Bash needs LF line endings
+*.sh  text eol=lf
+*.bat text eol=crlf
