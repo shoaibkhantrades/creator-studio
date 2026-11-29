@@ -1,0 +1,8 @@
+{
+  "name": "creator-studio",
+  "version": "1.0.0",
+  "private": true,
+  "description": "Shoaib Khan - personal YouTube Creator Studio (runs only on this PC)",
+  "scripts": { "start": "node --disable-warning=ExperimentalWarning server.js --open" },
+  "engines": { "node": ">=22.13" }
+}

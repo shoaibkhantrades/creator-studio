@@ -1,0 +1,6 @@
+# Your private data and backups never go into git
+data/
+backups/
+_old_files_*/
+node_modules/
+*.log
