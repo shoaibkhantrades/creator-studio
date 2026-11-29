@@ -24,6 +24,8 @@ bash ~/creator-studio/start.sh
 ```
 or double-click `Start Creator Studio.bat` inside the `creator-studio` folder.
 
+📖 **New here? Read the step-by-step [User Guide](GUIDE.md).**
+
 ## 💾 Back up your data to your own private GitHub
 
 From the `creator-studio` folder:
